@@ -8,13 +8,14 @@ public class LebreController : NetworkBehaviour
 {
     public float velocidadeBase = 5f;
     private float velocidadeAtual;
-    public float distanciaFaixa = 1f;
+    public float distanciaFaixa = 1f; // Distância vertical entre as 3 pistas
     private int faixaAtual = 0; // -1 (baixo), 0 (meio), 1 (cima)
 
     public override void OnNetworkSpawn()
     {
         velocidadeAtual = velocidadeBase;
 
+        // Pinta a lebre do Jogador 2 de dourado para diferenciar do Jogador 1
         if (OwnerClientId != 0)
         {
             var sr = GetComponent<SpriteRenderer>();
@@ -26,13 +27,14 @@ public class LebreController : NetworkBehaviour
     {
         if (!IsOwner) return;
 
+        // Só corre se a corrida já começou e ninguém venceu ainda
         if (GerenciadorCorrida.Instance == null || !GerenciadorCorrida.Instance.corridaIniciada.Value)
             return;
 
         // Avanço automático para a direita
         transform.Translate(Vector2.right * velocidadeAtual * Time.deltaTime);
 
-        // Leitura compatível com Novo e Antigo Input System (Setas ou W/S)
+        // Leitura compatível com Novo e Antigo Input System (Setas Cima/Baixo ou W/S)
         bool subiu = false;
         bool desceu = false;
 
@@ -68,18 +70,18 @@ public class LebreController : NetworkBehaviour
 
     private void OnTriggerEnter2D(Collider2D other)
     {
-        Debug.Log($"[Colisão] Lebre {OwnerClientId} tocou em: {other.name} (Tag: {other.tag})");
-
         if (!IsOwner) return;
 
         if (other.CompareTag("Obstaculo"))
         {
+            // Penalidade ao bater no obstáculo
             CancelInvoke(nameof(RestaurarVelocidade));
             velocidadeAtual = velocidadeBase * 0.35f;
             Invoke(nameof(RestaurarVelocidade), 1.3f);
         }
         else if (other.CompareTag("Impulso"))
         {
+            // Bônus ao pegar cenoura/poção na pista
             CancelInvoke(nameof(RestaurarVelocidade));
             velocidadeAtual = velocidadeBase * 1.6f;
             other.gameObject.SetActive(false);
@@ -87,7 +89,8 @@ public class LebreController : NetworkBehaviour
         }
         else if (other.CompareTag("LinhaChegada"))
         {
-            GerenciadorCorrida.Instance.RegistrarVencedorServerRpc(OwnerClientId, "Cruzou a linha de chegada primeiro!");
+            // Envia "LinhaChegada" para o GerenciadorCorrida aplicar o desempate por moedas
+            GerenciadorCorrida.Instance.RegistrarVencedorServerRpc(OwnerClientId, "LinhaChegada");
         }
     }
 
