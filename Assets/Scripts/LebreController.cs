@@ -1,38 +1,58 @@
 using Unity.Netcode;
 using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 public class LebreController : NetworkBehaviour
 {
-    public float velocidadeCorrida = 5f;
-    public float distanciaFaixa = 1.5f; // Distância ao subir/descer
+    public float velocidadeBase = 5f;
+    private float velocidadeAtual;
+    public float distanciaFaixa = 1f;
     private int faixaAtual = 0; // -1 (baixo), 0 (meio), 1 (cima)
 
     public override void OnNetworkSpawn()
     {
-        // Garante que a câmera siga apenas a lebre do jogador local
-        if (IsOwner)
+        velocidadeAtual = velocidadeBase;
+
+        if (OwnerClientId != 0)
         {
-            Camera.main.transform.SetParent(transform);
-            // Ajuste o X (ex: 3f) para a lebre ficar um pouco à esquerda da tela, mostrando os obstáculos à frente
-            Camera.main.transform.localPosition = new Vector3(3f, 0f, -10f);
+            var sr = GetComponent<SpriteRenderer>();
+            if (sr != null) sr.color = new Color(1f, 0.85f, 0.4f);
         }
     }
 
     void Update()
     {
-        // Só executa o código se este objeto pertencer ao jogador local
         if (!IsOwner) return;
 
-        // Avanço automático constante para a direita (corrida)
-        transform.Translate(Vector2.right * velocidadeCorrida * Time.deltaTime);
+        if (GerenciadorCorrida.Instance == null || !GerenciadorCorrida.Instance.corridaIniciada.Value)
+            return;
 
-        // Controles definidos no GDD: apenas setas cima e baixo
-        if (Input.GetKeyDown(KeyCode.UpArrow) && faixaAtual < 1)
+        // Avanço automático para a direita
+        transform.Translate(Vector2.right * velocidadeAtual * Time.deltaTime);
+
+        // Leitura compatível com Novo e Antigo Input System (Setas ou W/S)
+        bool subiu = false;
+        bool desceu = false;
+
+#if ENABLE_INPUT_SYSTEM
+        if (Keyboard.current != null)
+        {
+            subiu = Keyboard.current.upArrowKey.wasPressedThisFrame || Keyboard.current.wKey.wasPressedThisFrame;
+            desceu = Keyboard.current.downArrowKey.wasPressedThisFrame || Keyboard.current.sKey.wasPressedThisFrame;
+        }
+#else
+        subiu = Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W);
+        desceu = Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S);
+#endif
+
+        if (subiu && faixaAtual < 1)
         {
             faixaAtual++;
             AtualizarPosicaoY();
         }
-        else if (Input.GetKeyDown(KeyCode.DownArrow) && faixaAtual > -1)
+        else if (desceu && faixaAtual > -1)
         {
             faixaAtual--;
             AtualizarPosicaoY();
@@ -46,37 +66,30 @@ public class LebreController : NetworkBehaviour
         transform.position = novaPos;
     }
 
-    // Colisão com obstáculos ou linha de chegada
     private void OnTriggerEnter2D(Collider2D other)
     {
+        Debug.Log($"[Colisão] Lebre {OwnerClientId} tocou em: {other.name} (Tag: {other.tag})");
+
         if (!IsOwner) return;
 
         if (other.CompareTag("Obstaculo"))
         {
-            // Reduz velocidade temporariamente ao bater
-            velocidadeCorrida = 2f;
+            CancelInvoke(nameof(RestaurarVelocidade));
+            velocidadeAtual = velocidadeBase * 0.35f;
+            Invoke(nameof(RestaurarVelocidade), 1.3f);
+        }
+        else if (other.CompareTag("Impulso"))
+        {
+            CancelInvoke(nameof(RestaurarVelocidade));
+            velocidadeAtual = velocidadeBase * 1.6f;
+            other.gameObject.SetActive(false);
             Invoke(nameof(RestaurarVelocidade), 1.5f);
         }
         else if (other.CompareTag("LinhaChegada"))
         {
-            // Avisa o servidor que este jogador venceu
-            DeclararVencedorServerRpc(OwnerClientId);
+            GerenciadorCorrida.Instance.RegistrarVencedorServerRpc(OwnerClientId, "Cruzou a linha de chegada primeiro!");
         }
     }
 
-    void RestaurarVelocidade() => velocidadeCorrida = 5f;
-
-    [ServerRpc]
-    void DeclararVencedorServerRpc(ulong clientId)
-    {
-        // O servidor avisa a todos os clientes quem ganhou
-        AnunciarVencedorClientRpc(clientId);
-    }
-
-    [ClientRpc]
-    void AnunciarVencedorClientRpc(ulong vencedorId)
-    {
-        Debug.Log($"O Jogador {vencedorId} venceu a corrida!");
-        // Aqui você ativa a tela de Vitória/Derrota na UI
-    }
+    void RestaurarVelocidade() => velocidadeAtual = velocidadeBase;
 }
