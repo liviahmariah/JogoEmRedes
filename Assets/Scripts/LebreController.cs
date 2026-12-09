@@ -8,18 +8,22 @@ public class LebreController : NetworkBehaviour
 {
     public float velocidadeBase = 5f;
     private float velocidadeAtual;
-    public float distanciaFaixa = 1f; // Distância vertical entre as 3 pistas
+    public float distanciaFaixa = 1f;
     private int faixaAtual = 0; // -1 (baixo), 0 (meio), 1 (cima)
+
+    private Animator animator;
+    private Rigidbody2D rb;
 
     public override void OnNetworkSpawn()
     {
         velocidadeAtual = velocidadeBase;
+        animator = GetComponent<Animator>();
+        rb = GetComponent<Rigidbody2D>();
 
-        // Pinta a lebre do Jogador 2 de dourado para diferenciar do Jogador 1
-        if (OwnerClientId != 0)
+        // Garante que apenas o dono calcule física; o outro jogador apenas sincroniza a posição
+        if (rb != null && !IsOwner)
         {
-            var sr = GetComponent<SpriteRenderer>();
-            if (sr != null) sr.color = new Color(1f, 0.85f, 0.4f);
+            rb.bodyType = RigidbodyType2D.Kinematic;
         }
     }
 
@@ -27,26 +31,31 @@ public class LebreController : NetworkBehaviour
     {
         if (!IsOwner) return;
 
-        // Só corre se a corrida já começou e ninguém venceu ainda
-        if (GerenciadorCorrida.Instance == null || !GerenciadorCorrida.Instance.corridaIniciada.Value)
-            return;
+        bool emCorrida = (GerenciadorCorrida.Instance != null && GerenciadorCorrida.Instance.corridaIniciada.Value);
 
-        // Avanço automático para a direita
-        transform.Translate(Vector2.right * velocidadeAtual * Time.deltaTime);
+        if (animator != null)
+        {
+            // Se estiver correndo E não estiver travado na parede (velocidade > 0.1)
+            bool movendo = emCorrida && (rb != null && rb.linearVelocity.x > 0.1f);
+            animator.SetBool("Correndo", movendo);
+        }
 
-        // Leitura compatível com Novo e Antigo Input System (Setas Cima/Baixo ou W/S)
+        if (!emCorrida) return;
+
+        // Leitura híbrida (Novo e Antigo Input System)
         bool subiu = false;
         bool desceu = false;
 
 #if ENABLE_INPUT_SYSTEM
         if (Keyboard.current != null)
         {
-            subiu = Keyboard.current.upArrowKey.wasPressedThisFrame || Keyboard.current.wKey.wasPressedThisFrame;
-            desceu = Keyboard.current.downArrowKey.wasPressedThisFrame || Keyboard.current.sKey.wasPressedThisFrame;
+            subiu |= Keyboard.current.upArrowKey.wasPressedThisFrame || Keyboard.current.wKey.wasPressedThisFrame;
+            desceu |= Keyboard.current.downArrowKey.wasPressedThisFrame || Keyboard.current.sKey.wasPressedThisFrame;
         }
-#else
-        subiu = Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W);
-        desceu = Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S);
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        subiu |= Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W);
+        desceu |= Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S);
 #endif
 
         if (subiu && faixaAtual < 1)
@@ -61,27 +70,45 @@ public class LebreController : NetworkBehaviour
         }
     }
 
-    void AtualizarPosicaoY()
+    void FixedUpdate()
     {
-        Vector3 novaPos = transform.position;
-        novaPos.y = faixaAtual * distanciaFaixa;
-        transform.position = novaPos;
+        if (!IsOwner || rb == null) return;
+
+        bool emCorrida = (GerenciadorCorrida.Instance != null && GerenciadorCorrida.Instance.corridaIniciada.Value);
+
+        if (emCorrida)
+        {
+            // Aplica velocidade física para a direita (bloqueia automaticamente em paredes sólidas!)
+            rb.linearVelocity = new Vector2(velocidadeAtual, 0f);
+        }
+        else
+        {
+            rb.linearVelocity = Vector2.zero;
+        }
     }
 
+    void AtualizarPosicaoY()
+    {
+        if (rb != null)
+        {
+            // Move na vertical mantendo a posição X atual
+            rb.position = new Vector2(rb.position.x, faixaAtual * distanciaFaixa);
+        }
+        else
+        {
+            Vector3 novaPos = transform.position;
+            novaPos.y = faixaAtual * distanciaFaixa;
+            transform.position = novaPos;
+        }
+    }
+
+    // Triggers continuam funcionando para Moedas, Impulso e Linha de Chegada
     private void OnTriggerEnter2D(Collider2D other)
     {
         if (!IsOwner) return;
 
-        if (other.CompareTag("Obstaculo"))
+        if (other.CompareTag("Impulso"))
         {
-            // Penalidade ao bater no obstáculo
-            CancelInvoke(nameof(RestaurarVelocidade));
-            velocidadeAtual = velocidadeBase * 0.35f;
-            Invoke(nameof(RestaurarVelocidade), 1.3f);
-        }
-        else if (other.CompareTag("Impulso"))
-        {
-            // Bônus ao pegar cenoura/poção na pista
             CancelInvoke(nameof(RestaurarVelocidade));
             velocidadeAtual = velocidadeBase * 1.6f;
             other.gameObject.SetActive(false);
@@ -89,8 +116,10 @@ public class LebreController : NetworkBehaviour
         }
         else if (other.CompareTag("LinhaChegada"))
         {
-            // Envia "LinhaChegada" para o GerenciadorCorrida aplicar o desempate por moedas
-            GerenciadorCorrida.Instance.RegistrarVencedorServerRpc(OwnerClientId, "LinhaChegada");
+            if (GerenciadorCorrida.Instance != null)
+            {
+                GerenciadorCorrida.Instance.RegistrarVencedorServerRpc(OwnerClientId, "LinhaChegada");
+            }
         }
     }
 

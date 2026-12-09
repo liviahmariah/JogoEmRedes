@@ -9,12 +9,16 @@ public class Moeda : NetworkBehaviour
     {
         if (coletada) return;
 
-        // Verifica se quem encostou foi uma lebre
         LebreController lebre = other.GetComponent<LebreController>();
         if (lebre != null && lebre.IsOwner)
         {
             coletada = true;
-            GerenciadorCorrida.Instance.AdicionarMoedaServerRpc(lebre.OwnerClientId);
+
+            if (GerenciadorCorrida.Instance != null)
+            {
+                GerenciadorCorrida.Instance.AdicionarMoedaServerRpc(lebre.OwnerClientId);
+            }
+
             ColetarMoedaServerRpc();
         }
     }
